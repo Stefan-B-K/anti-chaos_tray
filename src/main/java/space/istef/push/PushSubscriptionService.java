@@ -30,7 +30,7 @@ public class PushSubscriptionService {
         }
     }
 
-    public PushSubscription generateSubscription() {
+    public PushSubscription generateSubscription(String deviceId) {
         try {
             // Generate a new subscription
             KeyPair keyPair = generateKeyPair();
@@ -45,7 +45,7 @@ public class PushSubscriptionService {
             // Generate endpoint
             String endpoint = "https://fcm.googleapis.com/fcm/send/" + generateEndpoint();
             
-            PushSubscription pushSub = new PushSubscription(endpoint, p256dh, auth);
+            PushSubscription pushSub = new PushSubscription(deviceId, endpoint, p256dh, auth);
             
             logger.info("Generated push subscription with endpoint: {}", endpoint);
             return pushSub;

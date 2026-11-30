@@ -15,11 +15,16 @@ public class BackendService {
     private final AuthenticatedHttpClient httpClient;
     private final ObjectMapper objectMapper;
     private final String baseUrl;
+    private Runnable onUnauthorizedCallback;
 
     public BackendService(AuthenticatedHttpClient httpClient, String baseUrl) {
         this.httpClient = httpClient;
         this.baseUrl = baseUrl;
         this.objectMapper = new ObjectMapper();
+    }
+
+    public void setOnUnauthorizedCallback(Runnable callback) {
+        this.onUnauthorizedCallback = callback;
     }
 
     public boolean validateSubscription(String deviceId) {
@@ -29,6 +34,14 @@ public class BackendService {
 
             logger.info("Validating subscription for device: {}", deviceId);
             var response = httpClient.get(url);
+
+            if (response.statusCode() == 401) {
+                logger.warn("Unauthorized - token expired");
+                if (onUnauthorizedCallback != null) {
+                    onUnauthorizedCallback.run();
+                }
+                return false;
+            }
 
             if (response.statusCode() == 200) {
                 SubscriptionValidationResponse validationResponse = 
@@ -60,6 +73,14 @@ public class BackendService {
 
             logger.info("Registering native subscription to: {}", url);
             var response = httpClient.post(url, requestBody);
+
+            if (response.statusCode() == 401) {
+                logger.warn("Unauthorized - token expired");
+                if (onUnauthorizedCallback != null) {
+                    onUnauthorizedCallback.run();
+                }
+                return false;
+            }
 
             if (response.statusCode() == 200) {
                 logger.info("Native subscription registered successfully");

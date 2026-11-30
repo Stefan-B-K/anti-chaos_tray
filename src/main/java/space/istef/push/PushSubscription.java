@@ -3,6 +3,9 @@ package space.istef.push;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
 public class PushSubscription {
+    @JsonProperty("deviceId")
+    private String deviceId;
+
     @JsonProperty("endpoint")
     private String endpoint;
 
@@ -15,10 +18,19 @@ public class PushSubscription {
     public PushSubscription() {
     }
 
-    public PushSubscription(String endpoint, String p256dh, String auth) {
+    public PushSubscription(String deviceId, String endpoint, String p256dh, String auth) {
+        this.deviceId = deviceId;
         this.endpoint = endpoint;
         this.p256dh = p256dh;
         this.auth = auth;
+    }
+
+    public String getDeviceId() {
+        return deviceId;
+    }
+
+    public void setDeviceId(String deviceId) {
+        this.deviceId = deviceId;
     }
 
     public String getEndpoint() {

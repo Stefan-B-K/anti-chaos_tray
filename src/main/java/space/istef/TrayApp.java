@@ -4,6 +4,7 @@ import space.istef.UI.AppTheme;
 import space.istef.UI.LoginDialog;
 import space.istef.UI.TrayPopup;
 import space.istef.auth.AuthService;
+import space.istef.auth.Credentials;
 import space.istef.config.ConfigManager;
 import space.istef.config.DeviceIdGenerator;
 import space.istef.http.AuthenticatedHttpClient;
@@ -56,6 +57,19 @@ public class TrayApp {
         // Generate or retrieve device ID
         String deviceId = DeviceIdGenerator.generateDeviceId();
 
+        // Set up 401 error handler
+        backendService.setOnUnauthorizedCallback(() -> {
+            System.out.println("Token expired, clearing auth data");
+            authService.logout();
+            Credentials credentials = authService.loadCredentials();
+            String preFilledUsername = credentials != null ? credentials.getUsername() : null;
+            LoginDialog loginDialog = new LoginDialog(activeTheme, authService, preFilledUsername);
+            boolean reLoggedIn = loginDialog.showLoginDialog();
+            if (!reLoggedIn) {
+                System.exit(0);
+            }
+        });
+
         // Check for existing authentication
         boolean loggedIn = false;
         if (authService.isAuthenticated()) {
@@ -63,7 +77,9 @@ public class TrayApp {
             loggedIn = true;
         } else {
             // Show login dialog for new login or expired token
-            LoginDialog loginDialog = new LoginDialog(activeTheme, authService);
+            Credentials credentials = authService.loadCredentials();
+            String preFilledUsername = credentials != null ? credentials.getUsername() : null;
+            LoginDialog loginDialog = new LoginDialog(activeTheme, authService, preFilledUsername);
             loggedIn = loginDialog.showLoginDialog();
         }
 
@@ -192,7 +208,7 @@ public class TrayApp {
             
             // Generate new subscription and register with backend
             PushSubscriptionService pushService = new PushSubscriptionService();
-            PushSubscription subscription = pushService.generateSubscription();
+            PushSubscription subscription = pushService.generateSubscription(deviceId);
             
             boolean success = backendService.registerNativeSubscription(deviceId, subscription);
             if (success) {

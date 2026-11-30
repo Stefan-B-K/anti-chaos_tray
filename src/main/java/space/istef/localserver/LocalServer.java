@@ -40,7 +40,7 @@ public class LocalServer {
             if (origin != null && allowedHosts.contains(origin)) {
                 ctx.header("Access-Control-Allow-Origin", origin);
                 ctx.header("Access-Control-Allow-Credentials", "true");
-                ctx.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+                ctx.header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
                 ctx.header("Access-Control-Allow-Headers", "Content-Type, Authorization");
             }
         });
@@ -52,7 +52,7 @@ public class LocalServer {
             if (origin != null && allowedHosts.contains(origin)) {
                 ctx.header("Access-Control-Allow-Origin", origin);
                 ctx.header("Access-Control-Allow-Credentials", "true");
-                ctx.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+                ctx.header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
                 ctx.header("Access-Control-Allow-Headers", "Content-Type, Authorization");
                 ctx.status(200);
             }
@@ -63,13 +63,35 @@ public class LocalServer {
         // GET /device-id - Returns the device ID (no authentication required)
         app.get("/device-id", this::handleGetDeviceId);
         
+        // GET /browser-subscription - Returns the stored browser subscription (no authentication required)
+        app.get("/browser-subscription", this::handleGetBrowserSubscription);
+        
         // POST /browser-subscription - Stores browser push subscription (no authentication required)
         app.post("/browser-subscription", this::handleBrowserSubscription);
+        
+        // DELETE /browser-subscription - Removes browser push subscription (identified by endpoint)
+        app.delete("/browser-subscription", this::handleDeleteBrowserSubscription);
     }
 
     private void handleGetDeviceId(Context ctx) {
         logger.info("GET /device_id request from: {}", ctx.ip());
         ctx.json(new DeviceIdResponse(deviceId));
+    }
+
+    private void handleGetBrowserSubscription(Context ctx) {
+        try {
+            logger.info("GET /browser-subscription request from: {}", ctx.ip());
+            PushSubscription subscription = configManager.loadJson(SUBSCRIPTION_FILE, PushSubscription.class);
+            
+            if (subscription != null) {
+                ctx.json(subscription);
+            } else {
+                ctx.status(404).result("No browser subscription found");
+            }
+        } catch (IOException e) {
+            logger.error("Failed to load browser subscription", e);
+            ctx.status(500).result("Failed to load subscription");
+        }
     }
 
     private void handleBrowserSubscription(Context ctx) {
@@ -85,6 +107,29 @@ public class LocalServer {
         } catch (IOException e) {
             logger.error("Failed to save browser subscription", e);
             ctx.status(500).result("Failed to save subscription");
+        }
+    }
+
+    private void handleDeleteBrowserSubscription(Context ctx) {
+        try {
+            logger.info("DELETE /browser-subscription request from: {}", ctx.ip());
+            DeleteSubscriptionRequest request = objectMapper.readValue(ctx.body(), DeleteSubscriptionRequest.class);
+            
+            // Load existing subscription
+            PushSubscription existing = configManager.loadJson(SUBSCRIPTION_FILE, PushSubscription.class);
+            
+            if (existing != null && existing.getEndpoint().equals(request.endpoint)) {
+                // Delete the subscription
+                configManager.deleteFile(SUBSCRIPTION_FILE);
+                logger.info("Browser subscription deleted: endpoint={}", request.endpoint);
+                ctx.status(200).result("Subscription deleted");
+            } else {
+                logger.warn("No matching subscription found for endpoint: {}", request.endpoint);
+                ctx.status(404).result("Subscription not found");
+            }
+        } catch (IOException e) {
+            logger.error("Failed to delete browser subscription", e);
+            ctx.status(500).result("Failed to delete subscription");
         }
     }
 
@@ -136,6 +181,18 @@ public class LocalServer {
 
         public String getDeviceId() {
             return deviceId;
+        }
+    }
+
+    private static class DeleteSubscriptionRequest {
+        private String endpoint;
+
+        public String getEndpoint() {
+            return endpoint;
+        }
+
+        public void setEndpoint(String endpoint) {
+            this.endpoint = endpoint;
         }
     }
 }

@@ -15,6 +15,7 @@ import java.time.Duration;
 public class AuthService {
     private static final Logger logger = LoggerFactory.getLogger(AuthService.class);
     private static final String AUTH_FILE = "auth.json";
+    private static final String CREDENTIALS_FILE = "credentials.json";
     
     private final ConfigManager configManager;
     private final HttpClient httpClient;
@@ -48,6 +49,7 @@ public class AuthService {
             if (response.statusCode() == 200) {
                 AuthData authData = objectMapper.readValue(response.body(), AuthData.class);
                 saveAuthData(authData);
+                saveCredentials(email);
                 logger.info("Login successful, token saved");
                 return true;
             } else {
@@ -96,6 +98,25 @@ public class AuthService {
             logger.info("Logged out, auth data deleted");
         } catch (IOException e) {
             logger.error("Failed to delete auth data", e);
+        }
+    }
+
+    public void saveCredentials(String username) {
+        try {
+            Credentials credentials = new Credentials(username);
+            configManager.saveJson(CREDENTIALS_FILE, credentials);
+            logger.info("Credentials saved for user: {}", username);
+        } catch (IOException e) {
+            logger.error("Failed to save credentials", e);
+        }
+    }
+
+    public Credentials loadCredentials() {
+        try {
+            return configManager.loadJson(CREDENTIALS_FILE, Credentials.class);
+        } catch (IOException e) {
+            logger.error("Failed to load credentials", e);
+            return null;
         }
     }
 

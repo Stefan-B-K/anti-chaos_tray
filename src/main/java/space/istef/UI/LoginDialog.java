@@ -57,9 +57,18 @@ public class LoginDialog {
     private final Font underlinedFont = baseFont.deriveFont(underlinedAttrs());
 
     public LoginDialog(AppTheme theme, AuthService authService) {
+        this(theme, authService, null);
+    }
+
+    public LoginDialog(AppTheme theme, AuthService authService, String preFilledUsername) {
         this.theme = theme != null ? theme : AppTheme.DARK;
         this.authService = authService;
         this.dialog = buildDialog();
+        
+        // Pre-fill username if provided
+        if (preFilledUsername != null && !preFilledUsername.isEmpty()) {
+            usernameField.setText(preFilledUsername);
+        }
     }
 
     /**
