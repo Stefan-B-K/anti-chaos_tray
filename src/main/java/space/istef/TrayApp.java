@@ -61,6 +61,7 @@ public class TrayApp {
 
         // Check for existing authentication
         boolean loggedIn = false;
+        boolean isFirstLogin = false;
         if (authService.isAuthenticated()) {
             // Silent background auth - user already has valid token
             loggedIn = true;
@@ -68,6 +69,7 @@ public class TrayApp {
             // Show login dialog for new login or expired token
             Credentials credentials = authService.loadCredentials();
             String preFilledUsername = credentials != null ? credentials.getUsername() : null;
+            isFirstLogin = (preFilledUsername == null); // First login if no saved credentials
             LoginDialog loginDialog = new LoginDialog(activeTheme, authService, preFilledUsername);
             loggedIn = loginDialog.showLoginDialog();
         }
@@ -104,6 +106,12 @@ public class TrayApp {
 
         try {
             SystemTray.getSystemTray().add(trayIcon);
+            
+            // Show first-time login notification
+            if (isFirstLogin) {
+                String message = Messages.MESSAGE_FISRT;
+                trayIcon.displayMessage("Anti-Chaos", message, TrayIcon.MessageType.WARNING);
+            }
             
             // Start notification polling service
             notificationService = new NotificationService(httpClient, baseUrl, deviceId, trayIcon);

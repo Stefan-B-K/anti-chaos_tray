@@ -25,6 +25,7 @@ public final class Messages {
     public static final String STATUS_ERROR_INVALID_EMAIL = "Въведете валиден e-mail";
     public static final String STATUS_SENDING = "Изпращане...";
 
+    public static final String MESSAGE_FISRT = "За да получавате известия, отворете приложението в барузъра и включете известията. Ако е отворено - рестартирайте!";
 
     public static final String ICON_RESOURCE_PATH = "/icons/tray-icon.png";
 }
