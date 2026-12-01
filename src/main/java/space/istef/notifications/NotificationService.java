@@ -6,7 +6,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import space.istef.http.AuthenticatedHttpClient;
 
+import java.awt.Graphics2D;
+import java.awt.Image;
+import java.awt.RenderingHints;
 import java.awt.TrayIcon;
+import java.awt.geom.Ellipse2D;
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -14,6 +19,8 @@ import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import javax.imageio.ImageIO;
+import javax.swing.ImageIcon;
 
 public class NotificationService {
     private static final Logger logger = LoggerFactory.getLogger(NotificationService.class);
@@ -28,6 +35,7 @@ public class NotificationService {
     private final ScheduledExecutorService scheduler;
     private volatile boolean running = false;
     private Runnable onUnauthorizedCallback;
+    private final NativeNotification nativeNotification;
 
     public NotificationService(AuthenticatedHttpClient httpClient, String baseUrl, String deviceId, TrayIcon trayIcon) {
         this.httpClient = httpClient;
@@ -36,6 +44,13 @@ public class NotificationService {
         this.trayIcon = trayIcon;
         this.objectMapper = new ObjectMapper();
         this.scheduler = Executors.newSingleThreadScheduledExecutor();
+        this.nativeNotification = NotificationFactory.getNativeNotification();
+        
+        if (nativeNotification != null) {
+            logger.info("Using native notification implementation");
+        } else {
+            logger.info("Native notifications not available, using fallback TrayIcon");
+        }
     }
 
     public void setOnUnauthorizedCallback(Runnable callback) {
@@ -120,15 +135,75 @@ public class NotificationService {
 
     private void displayNotification(PendingNotification notification) {
         try {
-            String message = notification.getPayload();
-            if (message == null || message.isEmpty()) {
-                message = "New notification";
+            String payloadString = notification.getPayload();
+            if (payloadString == null || payloadString.isEmpty()) {
+                logger.warn("Notification payload is null or empty");
+                return;
             }
-            
-            logger.info("Displaying notification: {}", message);
-            trayIcon.displayMessage("Anti-Chaos", message, TrayIcon.MessageType.INFO);
+
+            // Parse the JSON payload string
+            NotificationPayload payload = objectMapper.readValue(payloadString, NotificationPayload.class);
+            if (payload == null) {
+                logger.warn("Failed to parse notification payload");
+                return;
+            }
+
+            // Extract title: use senderName from data, or "New Email" as fallback
+            String title = "New Email";
+            if (payload.getData() != null && payload.getData().getSenderName() != null) {
+                title = payload.getData().getSenderName();
+            }
+
+            // Extract body: subject + "\n" + senderEmail
+            String body = payload.getBody() != null ? payload.getBody() : "";
+            if (payload.getData() != null && payload.getData().getEmailAddress() != null) {
+                body = body + "\n" + payload.getData().getEmailAddress();
+            }
+
+            logger.info("Displaying notification - Title: {}, Body: {}", title, body);
+
+            // Use native notification if available, otherwise fall back to TrayIcon
+            if (nativeNotification != null) {
+                nativeNotification.show(title, body, payload.getIcon(), trayIcon.getImage());
+            } else {
+                // Fallback to simple TrayIcon notification
+                trayIcon.displayMessage(title, body, TrayIcon.MessageType.INFO);
+            }
         } catch (Exception e) {
             logger.error("Failed to display notification", e);
+        }
+    }
+
+    private Image loadIconFromUrl(String urlString) {
+        try {
+            java.net.URL url = new java.net.URL(urlString);
+            BufferedImage originalImage = ImageIO.read(url);
+            if (originalImage == null) {
+                logger.warn("Failed to load image from URL: {}", urlString);
+                return null;
+            }
+            
+            // Crop to circle
+            int size = Math.min(originalImage.getWidth(), originalImage.getHeight());
+            BufferedImage croppedImage = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+            Graphics2D g2d = croppedImage.createGraphics();
+            
+            try {
+                g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2d.setClip(new Ellipse2D.Float(0, 0, size, size));
+                
+                // Center the image
+                int x = (originalImage.getWidth() - size) / 2;
+                int y = (originalImage.getHeight() - size) / 2;
+                g2d.drawImage(originalImage, 0, 0, size, size, x, y, x + size, y + size, null);
+            } finally {
+                g2d.dispose();
+            }
+            
+            return croppedImage;
+        } catch (IOException e) {
+            logger.error("Failed to load icon from URL: {}", urlString, e);
+            return null;
         }
     }
 }
