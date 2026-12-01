@@ -9,9 +9,7 @@ import space.istef.config.ConfigManager;
 import space.istef.config.DeviceIdGenerator;
 import space.istef.http.AuthenticatedHttpClient;
 import space.istef.localserver.LocalServer;
-import space.istef.push.BackendService;
-import space.istef.push.PushSubscription;
-import space.istef.push.PushSubscriptionService;
+import space.istef.notifications.NotificationService;
 
 import java.awt.AWTException;
 import java.awt.Image;
@@ -31,11 +29,16 @@ public class TrayApp {
     private AppTheme.Mode currentMode;
     private TrayPopup popup;
     private LocalServer localServer;
+    private TrayIcon trayIcon;
+    private NotificationService notificationService;
 
     public static void main(String[] args) {
         TrayApp app = new TrayApp();
-        // Add shutdown hook to stop local server
+        // Add shutdown hook to stop services
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            if (app.notificationService != null) {
+                app.notificationService.stop();
+            }
             if (app.localServer != null) {
                 app.localServer.stop();
             }
@@ -52,23 +55,9 @@ public class TrayApp {
         String baseUrl = loadBaseUrl();
         AuthService authService = new AuthService(configManager, baseUrl);
         AuthenticatedHttpClient httpClient = new AuthenticatedHttpClient(authService);
-        BackendService backendService = new BackendService(httpClient, baseUrl);
 
         // Generate or retrieve device ID
         String deviceId = DeviceIdGenerator.generateDeviceId();
-
-        // Set up 401 error handler
-        backendService.setOnUnauthorizedCallback(() -> {
-            System.out.println("Token expired, clearing auth data");
-            authService.logout();
-            Credentials credentials = authService.loadCredentials();
-            String preFilledUsername = credentials != null ? credentials.getUsername() : null;
-            LoginDialog loginDialog = new LoginDialog(activeTheme, authService, preFilledUsername);
-            boolean reLoggedIn = loginDialog.showLoginDialog();
-            if (!reLoggedIn) {
-                System.exit(0);
-            }
-        });
 
         // Check for existing authentication
         boolean loggedIn = false;
@@ -88,9 +77,6 @@ public class TrayApp {
             return;
         }
 
-        // Register push subscription after successful login
-        registerPushSubscription(backendService, deviceId, configManager);
-
         // Start local server for browser communication
         localServer = new LocalServer(configManager, deviceId);
         localServer.start();
@@ -101,7 +87,7 @@ public class TrayApp {
         }
 
         Image iconImage = loadTrayIconImage();
-        TrayIcon trayIcon = new TrayIcon(iconImage, Messages.TRAY_TOOLTIP);
+        trayIcon = new TrayIcon(iconImage, Messages.TRAY_TOOLTIP);
         trayIcon.setImageAutoSize(true);
 
         this.popup = new TrayPopup(
@@ -118,6 +104,24 @@ public class TrayApp {
 
         try {
             SystemTray.getSystemTray().add(trayIcon);
+            
+            // Start notification polling service
+            notificationService = new NotificationService(httpClient, baseUrl, deviceId, trayIcon);
+            
+            // Set up 401 error handler for notification polling
+            notificationService.setOnUnauthorizedCallback(() -> {
+                System.out.println("Token expired during polling, clearing auth data");
+                authService.logout();
+                Credentials credentials = authService.loadCredentials();
+                String preFilledUsername = credentials != null ? credentials.getUsername() : null;
+                LoginDialog loginDialog = new LoginDialog(activeTheme, authService, preFilledUsername);
+                boolean reLoggedIn = loginDialog.showLoginDialog();
+                if (!reLoggedIn) {
+                    System.exit(0);
+                }
+            });
+            
+            notificationService.start();
         } catch (AWTException ex) {
             System.err.println("Failed to add tray icon: " + ex);
         }
@@ -186,41 +190,5 @@ public class TrayApp {
             throw new IllegalStateException("app.base-url not configured in application.properties or local.properties");
         }
         return baseUrl;
-    }
-
-    private void registerPushSubscription(BackendService backendService, String deviceId, ConfigManager configManager) {
-        try {
-            final String SUBSCRIPTION_FILE = "native_subscription.json";
-            
-            // Check if we have a locally stored subscription
-            PushSubscription localSubscription = configManager.loadJson(SUBSCRIPTION_FILE, PushSubscription.class);
-            
-            // Validate with backend if we have a local subscription
-            if (localSubscription != null) {
-                boolean isValid = backendService.validateSubscription(deviceId);
-                if (isValid) {
-                    System.out.println("Existing subscription is valid, skipping re-subscription");
-                    return;
-                } else {
-                    System.out.println("Existing subscription is invalid or expired, re-subscribing");
-                }
-            }
-            
-            // Generate new subscription and register with backend
-            PushSubscriptionService pushService = new PushSubscriptionService();
-            PushSubscription subscription = pushService.generateSubscription(deviceId);
-            
-            boolean success = backendService.registerNativeSubscription(deviceId, subscription);
-            if (success) {
-                // Store subscription locally
-                configManager.saveJson(SUBSCRIPTION_FILE, subscription);
-                System.out.println("Push subscription registered successfully");
-            } else {
-                System.err.println("Failed to register push subscription");
-            }
-        } catch (Exception e) {
-            System.err.println("Error during push subscription: " + e.getMessage());
-            e.printStackTrace();
-        }
     }
 }
