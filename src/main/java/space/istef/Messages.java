@@ -8,11 +8,9 @@ public final class Messages {
     public static final String APP_NAME = "Anti-Chaos Известия";
     public static final String TRAY_TOOLTIP = APP_NAME;
     // Tray popups
-    public static final String MENU_SETTINGS = "Настройки";
     public static final String MENU_UNINSTALL = "Деинсталиране";
     public static final String MENU_QUIT = "Изход";
-    public static final String MENU_DARK_MODE = "Тъмен режим";
-    public static final String MENU_NOTIFICATIONS = "Известия";
+    public static final String MENU_DARK_MODE = "Тъмна тема";
     // Login dialog
     public static final String LABEL_USERNAME = "Потребител:";
     public static final String LABEL_PASSWORD = "Парола:";
