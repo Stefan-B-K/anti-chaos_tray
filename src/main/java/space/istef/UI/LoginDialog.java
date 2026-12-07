@@ -49,7 +49,7 @@ public class LoginDialog {
     private JPasswordField passwordField;
     private JLabel errorLabel;
     private JButton loginButton;
-    private boolean authenticated = false;
+    private AuthService.LoginResult loginResult;
     private final AppTheme theme;
     private final AuthService authService;
 
@@ -63,6 +63,7 @@ public class LoginDialog {
     public LoginDialog(AppTheme theme, AuthService authService, String preFilledUsername) {
         this.theme = theme != null ? theme : AppTheme.DARK;
         this.authService = authService;
+        this.loginResult = new AuthService.LoginResult(false, AuthService.LoginError.NONE);
         this.dialog = buildDialog();
         
         // Pre-fill username if provided
@@ -72,12 +73,12 @@ public class LoginDialog {
     }
 
     /**
-     * Shows the login dialog modally and returns true if login succeeded.
+     * Shows the login dialog modally and returns the login result.
      */
-    public boolean showLoginDialog() {
+    public AuthService.LoginResult showLoginDialog() {
         dialog.setLocationRelativeTo(null);
         dialog.setVisible(true);
-        return authenticated;
+        return loginResult;
     }
 
     private JDialog buildDialog() {
@@ -111,7 +112,7 @@ public class LoginDialog {
         card.add(actionRow);
 
         UI.configureRoundedDialog(d, card, CARD_ARC, loginButton, () -> {
-            authenticated = false;
+            loginResult = new AuthService.LoginResult(false, AuthService.LoginError.NONE);
             d.dispose();
         });
         return d;
@@ -230,12 +231,16 @@ public class LoginDialog {
 
         // Perform actual login via AuthService
         new Thread(() -> {
-            boolean success = authService.login(user, password);
+            loginResult = authService.login(user, password);
             SwingUtilities.invokeLater(() -> {
-                if (success) {
-                    authenticated = true;
+                if (loginResult.isSuccess()) {
+                    dialog.dispose();
+                } else if (loginResult.getError() == AuthService.LoginError.CONNECTION || 
+                           loginResult.getError() == AuthService.LoginError.SERVER) {
+                    // Connection or server error - dispose dialog and let tray app handle offline mode
                     dialog.dispose();
                 } else {
+                    // Other errors (bad credentials) - show error in dialog
                     errorLabel.setText("Login failed. Please check your credentials.");
                     loginButton.setEnabled(true);
                     loginButton.setText(Messages.BUTTON_LOGIN);

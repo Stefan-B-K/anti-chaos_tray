@@ -17,6 +17,8 @@ public final class Messages {
     public static final String BUTTON_LOGIN = "Вход в системата";
     public static final String LABEL_FORGOT_PASSWORD = "Забравена парола";
     public static final String ERROR_EMPTY_INPUT ="Въведете потребител и парола";
+    public static final String ERROR_CONNECTION ="Няма връзка със сървъра";
+    public static final String ERROR_SERVER ="Проблем със сървъра";
     // Forgot password dialog
     public static final String LABEL_EMAIL = "е-поща:";
     public static final String BUTTON_NEW_PASSWORD = "Заяви нова парола";

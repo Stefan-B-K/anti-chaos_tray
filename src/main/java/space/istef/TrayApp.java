@@ -15,14 +15,22 @@ import java.awt.AWTException;
 import java.awt.Image;
 import java.awt.SystemTray;
 import java.awt.TrayIcon;
+import java.awt.TrayIcon.MessageType;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.Properties;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
 import javax.swing.SwingUtilities;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 public class TrayApp {
 
@@ -31,6 +39,13 @@ public class TrayApp {
     private LocalServer localServer;
     private TrayIcon trayIcon;
     private NotificationService notificationService;
+    private ScheduledExecutorService reconnectScheduler;
+    private volatile boolean isOffline = false;
+    private String offlineErrorType;
+    private String deviceId;
+    private AuthenticatedHttpClient httpClient;
+    
+    private static final Logger logger = LoggerFactory.getLogger(TrayApp.class);
 
     public static void main(String[] args) {
         TrayApp app = new TrayApp();
@@ -41,6 +56,9 @@ public class TrayApp {
             }
             if (app.localServer != null) {
                 app.localServer.stop();
+            }
+            if (app.reconnectScheduler != null) {
+                app.reconnectScheduler.shutdown();
             }
         }));
         SwingUtilities.invokeLater(() -> app.start());
@@ -54,14 +72,19 @@ public class TrayApp {
         ConfigManager configManager = new ConfigManager();
         String baseUrl = loadBaseUrl();
         AuthService authService = new AuthService(configManager, baseUrl);
-        AuthenticatedHttpClient httpClient = new AuthenticatedHttpClient(authService);
+        this.httpClient = new AuthenticatedHttpClient(authService);
 
         // Generate or retrieve device ID
-        String deviceId = DeviceIdGenerator.generateDeviceId();
+        this.deviceId = DeviceIdGenerator.generateDeviceId();
+        
+        // Initialize reconnect scheduler
+        this.reconnectScheduler = Executors.newSingleThreadScheduledExecutor();
 
         // Check for existing authentication
         boolean loggedIn = false;
         boolean isFirstLogin = false;
+        AuthService.LoginError initialLoginError = AuthService.LoginError.NONE;
+        
         if (authService.isAuthenticated()) {
             // Silent background auth - user already has valid token
             loggedIn = true;
@@ -71,10 +94,17 @@ public class TrayApp {
             String preFilledUsername = credentials != null ? credentials.getUsername() : null;
             isFirstLogin = (preFilledUsername == null); // First login if no saved credentials
             LoginDialog loginDialog = new LoginDialog(activeTheme, authService, preFilledUsername);
-            loggedIn = loginDialog.showLoginDialog();
+            AuthService.LoginResult loginResult = loginDialog.showLoginDialog();
+            loggedIn = loginResult.isSuccess();
+            initialLoginError = loginResult.getError();
+            
+            if (!loggedIn && initialLoginError != AuthService.LoginError.NONE) {
+                // Connection or server error - continue to tray icon setup, then go offline
+                // Don't return yet - we need to set up the tray icon first
+            }
         }
 
-        if (!loggedIn) {
+        if (!loggedIn && initialLoginError == AuthService.LoginError.NONE) {
             System.exit(0);
             return;
         }
@@ -107,6 +137,12 @@ public class TrayApp {
         try {
             SystemTray.getSystemTray().add(trayIcon);
             
+            // If there was an initial login error, go to offline mode immediately
+            if (!loggedIn && initialLoginError != AuthService.LoginError.NONE) {
+                goToOfflineMode(initialLoginError, authService, activeTheme, true);
+                return;
+            }
+            
             // Show first-time login notification
             if (isFirstLogin) {
                 String message = Messages.MESSAGE_FISRT;
@@ -120,13 +156,14 @@ public class TrayApp {
             notificationService.setOnUnauthorizedCallback(() -> {
                 System.out.println("Token expired during polling, clearing auth data");
                 authService.logout();
-                Credentials credentials = authService.loadCredentials();
-                String preFilledUsername = credentials != null ? credentials.getUsername() : null;
-                LoginDialog loginDialog = new LoginDialog(activeTheme, authService, preFilledUsername);
-                boolean reLoggedIn = loginDialog.showLoginDialog();
-                if (!reLoggedIn) {
-                    System.exit(0);
-                }
+                handleReauth(authService, activeTheme);
+            });
+            
+            // Set up connection error handler for notification polling
+            notificationService.setOnConnectionErrorCallback((isConnectionError) -> {
+                String errorType = isConnectionError ? "CONNECTION" : "SERVER";
+                // Show popup on first connection error (treat as launch error if it happens early)
+                goToOfflineMode(isConnectionError ? AuthService.LoginError.CONNECTION : AuthService.LoginError.SERVER, authService, activeTheme, true);
             });
             
             notificationService.start();
@@ -198,5 +235,132 @@ public class TrayApp {
             throw new IllegalStateException("app.base-url not configured in application.properties or local.properties");
         }
         return baseUrl;
+    }
+    
+    private void handleReauth(AuthService authService, AppTheme activeTheme) {
+        Credentials credentials = authService.loadCredentials();
+        String preFilledUsername = credentials != null ? credentials.getUsername() : null;
+        LoginDialog loginDialog = new LoginDialog(activeTheme, authService, preFilledUsername);
+        AuthService.LoginResult loginResult = loginDialog.showLoginDialog();
+        
+        if (loginResult.isSuccess()) {
+            // Login successful - go back online if we were offline
+            if (isOffline) {
+                goOnline();
+            }
+        } else {
+            if (loginResult.getError() != AuthService.LoginError.NONE) {
+                goToOfflineMode(loginResult.getError(), authService, activeTheme, false);
+            } else {
+                System.exit(0);
+            }
+        }
+    }
+    
+    private void goToOfflineMode(AuthService.LoginError error, AuthService authService, AppTheme activeTheme, boolean showPopup) {
+        isOffline = true;
+        offlineErrorType = (error == AuthService.LoginError.CONNECTION) ? Messages.ERROR_CONNECTION : Messages.ERROR_SERVER;
+        
+        // Stop notification service
+        if (notificationService != null) {
+            notificationService.stop();
+        }
+        
+        // Change tray icon to offline (try simple setImage first)
+        try {
+            Image offlineIcon = loadTrayIcon("/icons/tray-icon-offline.png");
+            trayIcon.setImage(offlineIcon);
+            trayIcon.setToolTip(Messages.APP_NAME + "\n" + offlineErrorType);
+            logger.info("Switched to offline icon: {}", offlineErrorType);
+        } catch (IOException e) {
+            logger.error("Failed to load offline icon", e);
+            // Fallback: just update tooltip
+            trayIcon.setToolTip(Messages.APP_NAME + "\n" + offlineErrorType);
+        }
+        
+        // Show error popup after icon change
+        if (showPopup) {
+            SwingUtilities.invokeLater(() -> {
+                trayIcon.displayMessage(Messages.APP_NAME, offlineErrorType, MessageType.ERROR);
+            });
+        }
+        
+        // Start reconnection retry every 60 seconds
+        reconnectScheduler.scheduleAtFixedRate(() -> {
+            tryReconnect(authService, activeTheme);
+        }, 60, 60, TimeUnit.SECONDS);
+    }
+    
+    private void tryReconnect(AuthService authService, AppTheme activeTheme) {
+        if (!isOffline) {
+            return;
+        }
+        
+        logger.info("Attempting to reconnect...");
+        
+        // Try to check if server is reachable by making a simple request
+        // Use the existing httpClient which has the stored token
+        new Thread(() -> {
+            try {
+                String encodedDeviceId = java.net.URLEncoder.encode(deviceId, java.nio.charset.StandardCharsets.UTF_8);
+                String url = loadBaseUrl() + "/api/push/messages?deviceId=" + encodedDeviceId;
+                
+                var response = httpClient.get(url);
+                
+                // If we got any response (even 401), the server is reachable
+                logger.info("Server is reachable, status: {}", response.statusCode());
+                
+                if (response.statusCode() == 401) {
+                    // Token expired, need to re-login
+                    logger.info("Token expired, user needs to re-login");
+                    SwingUtilities.invokeLater(() -> {
+                        handleReauth(authService, activeTheme);
+                    });
+                } else {
+                    // Server is up and token is valid (or we got other response)
+                    // Go back online and start polling
+                    SwingUtilities.invokeLater(() -> goOnline());
+                }
+            } catch (java.net.UnknownHostException | java.net.ConnectException e) {
+                logger.info("Server still unreachable");
+                // Stay offline, will retry in 60 seconds
+            } catch (Exception e) {
+                logger.error("Error during reconnection check", e);
+                // Stay offline, will retry in 60 seconds
+            }
+        }).start();
+    }
+    
+    private void goOnline() {
+        isOffline = false;
+        offlineErrorType = null;
+        
+        // Restore normal tray icon
+        try {
+            Image normalIcon = loadTrayIconImage();
+            // On Windows, need to remove and re-add tray icon for image change to take effect
+            SystemTray.getSystemTray().remove(trayIcon);
+            trayIcon.setImage(normalIcon);
+            trayIcon.setToolTip(Messages.TRAY_TOOLTIP);
+            SystemTray.getSystemTray().add(trayIcon);
+            logger.info("Restored normal tray icon");
+        } catch (Exception e) {
+            logger.error("Failed to restore normal icon", e);
+            // Fallback: just update tooltip
+            trayIcon.setToolTip(Messages.TRAY_TOOLTIP);
+        }
+        
+        // Stop reconnect scheduler
+        if (reconnectScheduler != null) {
+            reconnectScheduler.shutdownNow();
+            reconnectScheduler = Executors.newSingleThreadScheduledExecutor();
+        }
+        
+        // Restart notification service
+        if (notificationService != null) {
+            notificationService.start();
+        }
+        
+        logger.info("Back online");
     }
 }

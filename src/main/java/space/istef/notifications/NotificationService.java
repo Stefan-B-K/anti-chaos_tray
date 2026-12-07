@@ -13,7 +13,9 @@ import java.awt.TrayIcon;
 import java.awt.geom.Ellipse2D;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.net.ConnectException;
 import java.net.URLEncoder;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.Executors;
@@ -32,9 +34,10 @@ public class NotificationService {
     private final String deviceId;
     private final TrayIcon trayIcon;
     
-    private final ScheduledExecutorService scheduler;
+    private ScheduledExecutorService scheduler;
     private volatile boolean running = false;
     private Runnable onUnauthorizedCallback;
+    private java.util.function.Consumer<Boolean> onConnectionErrorCallback;
     private final NativeNotification nativeNotification;
 
     public NotificationService(AuthenticatedHttpClient httpClient, String baseUrl, String deviceId, TrayIcon trayIcon) {
@@ -56,11 +59,21 @@ public class NotificationService {
     public void setOnUnauthorizedCallback(Runnable callback) {
         this.onUnauthorizedCallback = callback;
     }
+    
+    public void setOnConnectionErrorCallback(java.util.function.Consumer<Boolean> callback) {
+        this.onConnectionErrorCallback = callback;
+    }
 
     public void start() {
         if (running) {
             logger.warn("NotificationService already running");
             return;
+        }
+        
+        // Create new scheduler if the previous one was shut down
+        if (scheduler.isTerminated()) {
+            scheduler = Executors.newSingleThreadScheduledExecutor();
+            logger.info("Created new scheduler after previous shutdown");
         }
         
         running = true;
@@ -112,6 +125,15 @@ public class NotificationService {
                 return;
             }
 
+            if (response.statusCode() >= 500) {
+                logger.error("Server error during polling. Status: {}, Body: {}", 
+                    response.statusCode(), response.body());
+                if (onConnectionErrorCallback != null) {
+                    onConnectionErrorCallback.accept(false); // false = server error
+                }
+                return;
+            }
+
             if (response.statusCode() == 200) {
                 List<PendingNotification> notifications = objectMapper.readValue(
                     response.body(),
@@ -128,8 +150,21 @@ public class NotificationService {
                 logger.error("Failed to poll notifications. Status: {}, Body: {}", 
                     response.statusCode(), response.body());
             }
+        } catch (UnknownHostException e) {
+            logger.error("DNS resolution failed - no internet connection", e);
+            if (onConnectionErrorCallback != null) {
+                onConnectionErrorCallback.accept(true); // true = connection error
+            }
+        } catch (ConnectException e) {
+            logger.error("Connection failed - server unreachable", e);
+            if (onConnectionErrorCallback != null) {
+                onConnectionErrorCallback.accept(true); // true = connection error
+            }
         } catch (IOException | InterruptedException e) {
             logger.error("Error polling for notifications", e);
+            if (onConnectionErrorCallback != null) {
+                onConnectionErrorCallback.accept(true); // true = connection error
+            }
         }
     }
 

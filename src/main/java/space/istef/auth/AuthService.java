@@ -9,10 +9,19 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
+import java.net.ConnectException;
+import java.net.HttpURLConnection;
+import java.net.UnknownHostException;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 
 public class AuthService {
+    
+    public enum LoginError {
+        NONE,
+        CONNECTION,
+        SERVER
+    }
     private static final Logger logger = LoggerFactory.getLogger(AuthService.class);
     private static final String AUTH_FILE = "auth.json";
     private static final String CREDENTIALS_FILE = "credentials.json";
@@ -31,7 +40,7 @@ public class AuthService {
         this.objectMapper = new ObjectMapper();
     }
 
-    public boolean login(String email, String password) {
+    public LoginResult login(String email, String password) {
         try {
             String loginUrl = baseUrl + "/auth/login";
             LoginRequest loginRequest = new LoginRequest(email, password);
@@ -51,14 +60,23 @@ public class AuthService {
                 saveAuthData(authData);
                 saveCredentials(email);
                 logger.info("Login successful, token saved");
-                return true;
+                return new LoginResult(true, LoginError.NONE);
+            } else if (response.statusCode() >= 500) {
+                logger.error("Server error during login. Status: {}, body: {}", response.statusCode(), response.body());
+                return new LoginResult(false, LoginError.SERVER);
             } else {
                 logger.error("Login failed with status code: {}, body: {}", response.statusCode(), response.body());
-                return false;
+                return new LoginResult(false, LoginError.NONE);
             }
+        } catch (UnknownHostException e) {
+            logger.error("DNS resolution failed - no internet connection", e);
+            return new LoginResult(false, LoginError.CONNECTION);
+        } catch (ConnectException e) {
+            logger.error("Connection failed - server unreachable", e);
+            return new LoginResult(false, LoginError.CONNECTION);
         } catch (IOException | InterruptedException e) {
             logger.error("Login request failed", e);
-            return false;
+            return new LoginResult(false, LoginError.CONNECTION);
         }
     }
 
@@ -122,5 +140,23 @@ public class AuthService {
 
     private void saveAuthData(AuthData authData) throws IOException {
         configManager.saveJson(AUTH_FILE, authData);
+    }
+    
+    public static class LoginResult {
+        private final boolean success;
+        private final LoginError error;
+        
+        public LoginResult(boolean success, LoginError error) {
+            this.success = success;
+            this.error = error;
+        }
+        
+        public boolean isSuccess() {
+            return success;
+        }
+        
+        public LoginError getError() {
+            return error;
+        }
     }
 }

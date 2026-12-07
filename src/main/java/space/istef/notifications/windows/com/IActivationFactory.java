@@ -14,8 +14,6 @@ public interface IActivationFactory extends IInspectable {
     /**
      * Activate an instance of the class.
      * 
-     * @param activationType The type of activation (typically null for default)
-     * @param iid The interface ID to request
      * @param object The returned object
      * @return HRESULT
      */
