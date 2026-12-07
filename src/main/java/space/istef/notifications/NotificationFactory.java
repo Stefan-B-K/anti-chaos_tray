@@ -4,7 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import space.istef.notifications.linux.LinuxNotification;
 import space.istef.notifications.macos.MacOSNotification;
-import space.istef.notifications.windows.WindowsToastNotification;
+import space.istef.notifications.windows.WindowsSwingToast;
 
 /**
  * Factory for creating platform-specific native notification implementations.
@@ -28,8 +28,8 @@ public class NotificationFactory {
         logger.info("Detecting OS: {}", os);
 
         if (os.contains("win")) {
-            instance = new WindowsToastNotification();
-            logger.info("Using Windows Toast notifications");
+            instance = new WindowsSwingToast();
+            logger.info("Using Windows Swing toast notifications");
         } else if (os.contains("mac")) {
             instance = new MacOSNotification();
             logger.info("Using macOS notifications");
@@ -37,7 +37,7 @@ public class NotificationFactory {
             instance = new LinuxNotification();
             logger.info("Using Linux notifications");
         } else {
-            logger.warn("Unknown OS: {}, native notifications not available", os);
+            logger.warn("OS: {}, native notifications not available (using TrayIcon fallback)", os);
             return null;
         }
 
