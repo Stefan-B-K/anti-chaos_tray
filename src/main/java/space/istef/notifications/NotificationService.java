@@ -4,20 +4,20 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import space.istef.UI.AppTheme;
 import space.istef.http.AuthenticatedHttpClient;
 
-import java.awt.Graphics2D;
-import java.awt.Image;
-import java.awt.RenderingHints;
-import java.awt.TrayIcon;
+import java.awt.*;
 import java.awt.geom.Ellipse2D;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.net.ConnectException;
+import java.net.URL;
 import java.net.URLEncoder;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -33,7 +33,7 @@ public class NotificationService {
     private final String baseUrl;
     private final String deviceId;
     private final TrayIcon trayIcon;
-    
+
     private ScheduledExecutorService scheduler;
     private volatile boolean running = false;
     private Runnable onUnauthorizedCallback;
@@ -199,7 +199,7 @@ public class NotificationService {
 
             // Use native notification if available, otherwise fall back to TrayIcon
             if (nativeNotification != null) {
-                nativeNotification.show(title, body, payload.getIcon(), trayIcon.getImage());
+                nativeNotification.show(title, body, payload.getIcon(), null);
             } else {
                 // Fallback to simple TrayIcon notification
                 trayIcon.displayMessage(title, body, TrayIcon.MessageType.INFO);
@@ -209,36 +209,73 @@ public class NotificationService {
         }
     }
 
-    private Image loadIconFromUrl(String urlString) {
+
+
+    // ================================ TEST UI =============================================================================
+
+
+    private static final String SAMPLE_ICON_RESOURCE = "Stef.png";
+
+    public static void main(String[] args) throws Exception {
+        TrayIcon trayIcon = createPreviewTrayIcon();
+
+        NotificationService service = new NotificationService(
+                null,
+                "http://localhost",
+                "debug-device",
+                trayIcon
+        );
+
+        String iconUrl = resolveResourceUrl(SAMPLE_ICON_RESOURCE);
+
+        // 2. Long text edge case
+        service.displaySampleNotification(
+                "Стефан Кожухаров",
+                "s.kojuharov@ensolvm.eu",
+                "Fw: Препр.: Договор № 7325/27.02.2026 Лом Черковна - Полски Сеновец - Работен проект за одобрение", // Fw: Препр.: Договор № 7325/27.02.2026 Лом Черковна - Полски Сеновец - Работен проект за одобрение
+                iconUrl
+        );
+    }
+
+    public void displaySampleNotification(String senderName, String emailAddress, String body, String iconUrl) {
         try {
-            java.net.URL url = new java.net.URL(urlString);
-            BufferedImage originalImage = ImageIO.read(url);
-            if (originalImage == null) {
-                logger.warn("Failed to load image from URL: {}", urlString);
-                return null;
-            }
-            
-            // Crop to circle
-            int size = Math.min(originalImage.getWidth(), originalImage.getHeight());
-            BufferedImage croppedImage = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
-            Graphics2D g2d = croppedImage.createGraphics();
-            
-            try {
-                g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                g2d.setClip(new Ellipse2D.Float(0, 0, size, size));
-                
-                // Center the image
-                int x = (originalImage.getWidth() - size) / 2;
-                int y = (originalImage.getHeight() - size) / 2;
-                g2d.drawImage(originalImage, 0, 0, size, size, x, y, x + size, y + size, null);
-            } finally {
-                g2d.dispose();
-            }
-            
-            return croppedImage;
-        } catch (IOException e) {
-            logger.error("Failed to load icon from URL: {}", urlString, e);
+            String json = objectMapper.writeValueAsString(Map.of(
+                    "body", body,
+                    "icon", iconUrl != null ? iconUrl : "",
+                    "data", Map.of(
+                            "senderName", senderName,
+                            "emailAddress", emailAddress
+                    )
+            ));
+            PendingNotification sample = new PendingNotification();
+            sample.setPayload(json);
+            displayNotification(sample);
+        } catch (Exception e) {
+            logger.error("Failed to build sample notification", e);
+        }
+    }
+
+    private static String resolveResourceUrl(String resourcePath) {
+        URL url = NotificationService.class.getClassLoader().getResource(resourcePath);
+        if (url == null) {
+            System.err.println("Resource not found on classpath: " + resourcePath + " (falling back to null)");
             return null;
         }
+        return url.toExternalForm();
+    }
+
+    private static TrayIcon createPreviewTrayIcon() {
+        Image image = new BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB);
+        TrayIcon trayIcon = new TrayIcon(image, "Notification Preview");
+        trayIcon.setImageAutoSize(true);
+
+        if (!GraphicsEnvironment.isHeadless() && SystemTray.isSupported()) {
+            try {
+                SystemTray.getSystemTray().add(trayIcon);
+            } catch (Exception e) {
+                System.err.println("Could not register TrayIcon on SystemTray: " + e.getMessage());
+            }
+        }
+        return trayIcon;
     }
 }

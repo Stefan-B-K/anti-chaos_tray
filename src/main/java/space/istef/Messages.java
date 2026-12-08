@@ -28,4 +28,5 @@ public final class Messages {
     public static final String MESSAGE_FISRT = "За да получавате известия, отворете приложението в барузъра и включете известията. Ако е отворено - рестартирайте!";
 
     public static final String ICON_RESOURCE_PATH = "/icons/tray-icon.png";
+    public static final String MAIL_ICON_RESOURCE_PATH = "/icons/new_mail.png";
 }
